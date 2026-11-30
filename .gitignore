@@ -1,0 +1,14 @@
+node_modules/
+build/
+dist/
+coverage/
+.DS_Store
+*.log
+.env*
+!.env.example
+.erp-data/
+.aistudio/
+src/data/seedData.ts
+public/assets/aistudio/*
+!public/assets/aistudio/the_master_store_logo_44dd67db.jpg
+!public/assets/aistudio/master_logo_red_text.png

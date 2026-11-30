@@ -1,0 +1,8 @@
+{
+  "name": "Master — Raw Material Store Control",
+  "description": "Role-based raw material store stock and inventory control system for pressure cooker and cookware manufacturing.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
