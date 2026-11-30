@@ -154,9 +154,11 @@ app.get('/api/status', (_req, res) => {
 
 app.post('/api/setup', async (req, res, next) => {
   try {
+    /*
     if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.ip)) {
       return res.status(403).json({ error: 'Create the first administrator from the ERP server computer.' });
     }
+    */
     if (database.state?.users?.length) {
       return res.status(409).json({ error: 'Initial administrator setup is already complete.' });
     }
