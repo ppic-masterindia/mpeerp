@@ -154,6 +154,7 @@ import {
   setServerUserActive,
   setupServerAdmin,
   updateServerUser,
+  uploadBomWorkbook,
   ServerApiError,
 } from './utils/serverApi';
 
@@ -4291,13 +4292,22 @@ export default function App() {
     );
   };
 
-  const handleBulkImportBom = (
+  const handleBulkImportBom = async (
     rows: ImportedBomRowInput[],
-    fileName: string
-  ): { ok: boolean; error?: string; added?: number; updated?: number; materialsSynced?: number } => {
+    file: File
+  ): Promise<{ ok: boolean; error?: string; added?: number; updated?: number; materialsSynced?: number }> => {
     if (!activeUser || !hasRoleOrAdmin(activeUser.roles, 'planning')) {
       return { ok: false, error: 'Only Planning Department or Admin can import BOM Excel.' };
     }
+    try {
+      await uploadBomWorkbook(file);
+    } catch (error) {
+      return {
+        ok: false,
+        error: error instanceof Error ? error.message : 'Unable to archive the BOM workbook.',
+      };
+    }
+
     const now = new Date().toISOString();
     const nextMaterials = [...store.materials];
     const nextBomItems = [...store.bomItems];
@@ -4366,8 +4376,8 @@ export default function App() {
     const bomMismatches = detectCatalogAndBomMismatches(nextMaterials, nextBomItems);
     pushToast(
       'success',
-      `BOM Excel Imported (${fileName})`,
-      `${added} added · ${updated} updated · Materials List auto-synced`
+      `BOM Excel Imported (${file.name})`,
+      `${added} added · ${updated} updated · Workbook archived · Materials List auto-synced`
     );
     if (bomMismatches.length > 0) {
       pushToast(

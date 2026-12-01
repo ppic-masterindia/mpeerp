@@ -29,7 +29,12 @@ import {
   updateUserStatus,
   validatePersistedUser,
 } from './server/erpRepository.js';
-import { checkSupabaseStorage } from './src/supabase.js';
+import {
+  checkSupabaseStorage,
+  deleteBomFile,
+  ensureSupabaseStorageBucket,
+  uploadBomFile,
+} from './src/lib/supabase.js';
 
 const scrypt = promisify(crypto.scrypt);
 const app = express();
@@ -90,6 +95,19 @@ function requireAdmin(req, res, next) {
       path: req.path,
     }));
     return res.status(403).json({ error: 'Administrator access is required.' });
+  }
+  next();
+}
+
+function requireBomUploadAccess(req, res, next) {
+  const roles = new Set([req.user.role, ...(req.user.roles || [])]);
+  if (!roles.has('admin') && !roles.has('planning')) {
+    console.warn(JSON.stringify({
+      level: 'warn',
+      event: 'auth.bom_upload_denied',
+      path: req.path,
+    }));
+    return res.status(403).json({ error: 'Planning or administrator access is required to upload BOM workbooks.' });
   }
   next();
 }
@@ -456,7 +474,8 @@ app.put('/api/state', requireUser, async (req, res, next) => {
     const result = await saveSharedState(
       { ...current.state, ...incoming },
       req.body.revision,
-      changedFields
+      changedFields,
+      req.user.id
     );
     if (result.conflict) {
       return res.status(409).json({
@@ -469,6 +488,88 @@ app.put('/api/state', requireUser, async (req, res, next) => {
   }
 });
 
+app.post(
+  '/api/bom-uploads',
+  requireUser,
+  requireBomUploadAccess,
+  express.raw({ type: 'application/octet-stream', limit: '10mb' }),
+  async (req, res, next) => {
+    if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
+      return res.status(400).json({ error: 'A non-empty Excel workbook is required.' });
+    }
+
+    let submittedFilename;
+    try {
+      submittedFilename = decodeURIComponent(req.get('X-File-Name') || '');
+    } catch {
+      return res.status(400).json({ error: 'The workbook filename is invalid.' });
+    }
+
+    const filename = submittedFilename
+      .split(/[\\/]/)
+      .pop()
+      ?.replace(/[\u0000-\u001f\u007f]/g, '')
+      .trim();
+    const extension = path.extname(filename || '').toLowerCase();
+    const contentTypes = {
+      '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      '.xls': 'application/vnd.ms-excel',
+    };
+    if (!filename || filename.length > 255 || !contentTypes[extension]) {
+      return res.status(400).json({ error: 'Upload a valid .xlsx or .xls workbook.' });
+    }
+
+    const id = crypto.randomUUID();
+    const storagePath = `bom/${id}${extension}`;
+    const contentType = contentTypes[extension];
+    const sha256 = crypto.createHash('sha256').update(req.body).digest('hex');
+    let uploaded = false;
+    try {
+      await uploadBomFile(storagePath, req.body, contentType);
+      uploaded = true;
+      const saved = await withTransaction(async (client) => {
+        const uploadResult = await client.query(
+          `INSERT INTO public.bom_uploads
+            (id, uploaded_by, original_filename, storage_path, content_type, size_bytes, sha256)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)
+           RETURNING created_at`,
+          [id, req.user.id, filename, storagePath, contentType, req.body.length, sha256]
+        );
+        await client.query(
+          `INSERT INTO public.audit_logs
+            (id, actor_user_id, action, resource_type, resource_id, details)
+           VALUES ($1, $2, $3, $4, $5, $6::jsonb)`,
+          [
+            crypto.randomUUID(),
+            req.user.id,
+            'bom.workbook.uploaded',
+            'bom_upload',
+            id,
+            JSON.stringify({ filename, sizeBytes: req.body.length, sha256 }),
+          ]
+        );
+        return uploadResult.rows[0];
+      });
+      res.status(201).json({
+        id,
+        filename,
+        sizeBytes: req.body.length,
+        uploadedAt: new Date(saved.created_at).toISOString(),
+      });
+    } catch (error) {
+      if (uploaded) {
+        try {
+          await deleteBomFile(storagePath);
+        } catch (cleanupError) {
+          logError('storage.bom_upload_cleanup_failed', cleanupError, { uploadId: id });
+        }
+      }
+      logError('storage.bom_upload_failed', error, { userId: req.user.id });
+      next(error);
+    }
+  }
+);
+
 app.post('/api/users', requireUser, requireAdmin, async (req, res, next) => {
   try {
     const { user, password } = req.body || {};
@@ -476,7 +577,7 @@ app.post('/api/users', requireUser, requireAdmin, async (req, res, next) => {
       return res.status(400).json({ error: 'A valid account and password of at least 12 characters are required.' });
     }
     const safeUser = { ...user, id: crypto.randomUUID(), username: user.username.trim().toLowerCase() };
-    const result = await createUserRecord(safeUser, await hashPassword(password));
+    const result = await createUserRecord(safeUser, await hashPassword(password), req.user.id);
     res.json({ user: publicUser(result.user), revision: result.revision });
   } catch (error) {
     if (isUniqueViolation(error)) return res.status(409).json({ error: 'Username or employee code is already assigned.' });
@@ -520,7 +621,7 @@ app.put('/api/users/:id', requireUser, requireAdmin, async (req, res, next) => {
     const passwordHash = typeof password === 'string' && password.length
       ? await hashPassword(password)
       : null;
-    const result = await updateUserRecord(safeUser, passwordHash);
+    const result = await updateUserRecord(safeUser, passwordHash, req.user.id);
     if (!result.user) return res.status(404).json({ error: 'Account not found.' });
     res.json({ user: publicUser(result.user), revision: result.revision });
   } catch (error) {
@@ -539,7 +640,7 @@ app.patch('/api/users/:id/active', requireUser, requireAdmin, async (req, res, n
       const activeAdmins = (await listUsers()).filter((user) => user.isActive && isAdmin(user));
       if (activeAdmins.length <= 1) return res.status(400).json({ error: 'The last active admin cannot be disabled.' });
     }
-    const result = await updateUserStatus(target.id, nextActive);
+    const result = await updateUserStatus(target.id, nextActive, req.user.id);
     if (!result) return res.status(404).json({ error: 'Account not found.' });
     res.json({ ok: true, revision: result.revision });
   } catch (error) {
@@ -558,7 +659,7 @@ app.delete('/api/users/:id', requireUser, requireAdmin, async (req, res, next) =
         return res.status(400).json({ error: 'The last active admin cannot be deleted.' });
       }
     }
-    const result = await removeUserRecord(target.id);
+    const result = await removeUserRecord(target.id, req.user.id);
     if (!result) return res.status(404).json({ error: 'Account not found.' });
     res.json({ ok: true, revision: result.revision });
   } catch (error) {
@@ -575,7 +676,7 @@ app.post('/api/password/change', requireUser, async (req, res, next) => {
     if (!await verifyPassword(currentPassword, req.user.passwordHash)) {
       return res.status(401).json({ error: 'Current password is incorrect.' });
     }
-    const result = await changeUserPassword(req.user.id, await hashPassword(newPassword));
+    const result = await changeUserPassword(req.user.id, await hashPassword(newPassword), req.user.id);
     if (!result) return res.status(401).json({ error: 'This account no longer exists.' });
     res.json({ ok: true, revision: result.revision });
   } catch (error) {
@@ -625,6 +726,13 @@ async function start() {
     } catch (error) {
       logError('database.initialization_failed', error);
     }
+  }
+
+  try {
+    await ensureSupabaseStorageBucket();
+    console.info(JSON.stringify({ level: 'info', event: 'storage.bucket_ready' }));
+  } catch (error) {
+    logError('storage.initialization_failed', error);
   }
 
   if (process.env.DATABASE_URL) {

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { query, withTransaction } from './database.js';
 
@@ -40,6 +41,15 @@ const SETTING_KEYS = [
 ];
 
 const USER_ROLES = new Set(['admin', 'planning', 'store', 'quality', 'production', 'warehouse', 'viewer']);
+
+async function insertAuditLog(client, actorUserId, action, resourceType, resourceId, details = {}) {
+  await client.query(
+    `INSERT INTO public.audit_logs
+      (id, actor_user_id, action, resource_type, resource_id, details)
+     VALUES ($1, $2, $3, $4, $5, $6::jsonb)`,
+    [randomUUID(), actorUserId, action, resourceType, resourceId, JSON.stringify(details)]
+  );
+}
 
 function normalizeState(state = {}) {
   const normalized = { ...EMPTY_STATE };
@@ -354,28 +364,38 @@ export async function createInitialAdmin({ user, passwordHash, state, tokenHash,
     await insertUser(client, user, passwordHash);
     await saveStateInTransaction(client, importedDataExists ? current.state : state, nextRevision);
     await saveSession(client, tokenHash, user.id, sessionTtlMs);
+    await insertAuditLog(client, user.id, 'auth.initial_admin.created', 'user', user.id);
     return { alreadyInitialized: false, revision: nextRevision };
   });
 }
 
-export async function createUserRecord(user, passwordHash) {
+export async function createUserRecord(user, passwordHash, actorUserId) {
   return withTransaction(async (client) => {
     const savedUser = await insertUser(client, user, passwordHash);
     const revision = await bumpRevision(client);
+    await insertAuditLog(client, actorUserId, 'user.created', 'user', savedUser.id, {
+      username: savedUser.username,
+      role: savedUser.role,
+    });
     return { user: savedUser, revision };
   });
 }
 
-export async function updateUserRecord(user, passwordHash) {
+export async function updateUserRecord(user, passwordHash, actorUserId) {
   return withTransaction(async (client) => {
     const updatedUser = await updateUser(client, user, passwordHash);
     if (!updatedUser) return { user: null, revision: null };
     const revision = await bumpRevision(client);
+    await insertAuditLog(client, actorUserId, 'user.updated', 'user', updatedUser.id, {
+      username: updatedUser.username,
+      role: updatedUser.role,
+      passwordChanged: Boolean(passwordHash),
+    });
     return { user: updatedUser, revision };
   });
 }
 
-export async function updateUserStatus(userId, isActive) {
+export async function updateUserStatus(userId, isActive, actorUserId) {
   return withTransaction(async (client) => {
     const result = await client.query(
       'UPDATE public.users SET is_active = $2 WHERE id = $1 RETURNING id',
@@ -383,20 +403,24 @@ export async function updateUserStatus(userId, isActive) {
     );
     if (result.rowCount === 0) return null;
     const revision = await bumpRevision(client);
+    await insertAuditLog(client, actorUserId, 'user.status_changed', 'user', userId, {
+      isActive,
+    });
     return { revision };
   });
 }
 
-export async function removeUserRecord(userId) {
+export async function removeUserRecord(userId, actorUserId) {
   return withTransaction(async (client) => {
     const result = await client.query('DELETE FROM public.users WHERE id = $1', [userId]);
     if (result.rowCount === 0) return null;
     const revision = await bumpRevision(client);
+    await insertAuditLog(client, actorUserId, 'user.deleted', 'user', userId);
     return { revision };
   });
 }
 
-export async function changeUserPassword(userId, passwordHash) {
+export async function changeUserPassword(userId, passwordHash, actorUserId) {
   return withTransaction(async (client) => {
     const result = await client.query(
       'UPDATE public.users SET password_hash = $2 WHERE id = $1 RETURNING id',
@@ -404,11 +428,12 @@ export async function changeUserPassword(userId, passwordHash) {
     );
     if (result.rowCount === 0) return null;
     const revision = await bumpRevision(client);
+    await insertAuditLog(client, actorUserId, 'user.password_changed', 'user', userId);
     return { revision };
   });
 }
 
-export async function saveSharedState(state, expectedRevision, changedFields) {
+export async function saveSharedState(state, expectedRevision, changedFields, actorUserId) {
   return withTransaction(async (client) => {
     if (!changedFields.length) {
       const current = await client.query(
@@ -432,6 +457,10 @@ export async function saveSharedState(state, expectedRevision, changedFields) {
     }
     const revision = Number(updated.rows[0].revision);
     await saveStateInTransaction(client, state, revision, changedFields);
+    await insertAuditLog(client, actorUserId, 'erp.state.updated', 'erp_state', 'main', {
+      changedFields,
+      revision,
+    });
     return { conflict: false, revision, state: normalizeState(state) };
   });
 }
@@ -465,6 +494,10 @@ export async function importLegacyDatabase(legacy) {
     const state = normalizeState(legacy.state);
     const revision = Number.isInteger(legacy.revision) && legacy.revision > 0 ? legacy.revision : 1;
     await saveStateInTransaction(client, state, revision);
+    await insertAuditLog(client, null, 'legacy.imported', 'erp_state', 'main', {
+      usersImported: users.length,
+      revision,
+    });
     return { usersImported: users.length, revision };
   });
 }

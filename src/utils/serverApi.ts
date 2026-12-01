@@ -72,6 +72,17 @@ export function setupServerAdmin(
   });
 }
 
+export function uploadBomWorkbook(file: File): Promise<{ id: string; filename: string }> {
+  return request<{ id: string; filename: string }>('/api/bom-uploads', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/octet-stream',
+      'X-File-Name': encodeURIComponent(file.name),
+    },
+    body: file,
+  });
+}
+
 export function logoutFromServer(): Promise<{ ok: boolean }> {
   return request('/api/logout', { method: 'POST' });
 }

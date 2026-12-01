@@ -4,6 +4,8 @@ const TABLE_NAMES = [
   'erp_state',
   'users',
   'erp_sessions',
+  'audit_logs',
+  'bom_uploads',
   'materials',
   'bom_items',
   'purchase_orders',
@@ -47,6 +49,31 @@ const SCHEMA_STATEMENTS = [
   )`,
   `CREATE INDEX IF NOT EXISTS erp_sessions_expires_at_idx
     ON public.erp_sessions (expires_at)`,
+  `CREATE TABLE IF NOT EXISTS public.audit_logs (
+    id text PRIMARY KEY,
+    actor_user_id text REFERENCES public.users(id) ON DELETE SET NULL,
+    action text NOT NULL,
+    resource_type text NOT NULL,
+    resource_id text,
+    details jsonb NOT NULL DEFAULT '{}'::jsonb,
+    created_at timestamptz NOT NULL DEFAULT now()
+  )`,
+  `CREATE INDEX IF NOT EXISTS audit_logs_created_at_idx
+    ON public.audit_logs (created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS audit_logs_actor_user_id_idx
+    ON public.audit_logs (actor_user_id, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS public.bom_uploads (
+    id text PRIMARY KEY,
+    uploaded_by text REFERENCES public.users(id) ON DELETE SET NULL,
+    original_filename text NOT NULL,
+    storage_path text NOT NULL UNIQUE,
+    content_type text NOT NULL,
+    size_bytes bigint NOT NULL CHECK (size_bytes > 0),
+    sha256 text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now()
+  )`,
+  `CREATE INDEX IF NOT EXISTS bom_uploads_created_at_idx
+    ON public.bom_uploads (created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS public.materials (
     id text PRIMARY KEY,
     position integer NOT NULL,

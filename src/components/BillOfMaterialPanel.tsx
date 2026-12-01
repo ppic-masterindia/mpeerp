@@ -68,8 +68,8 @@ interface BillOfMaterialPanelProps {
   onDeleteBomItem: (bomId: string) => void;
   onBulkImportBom: (
     rows: ImportedBomRowInput[],
-    fileName: string
-  ) => { ok: boolean; error?: string; added?: number; updated?: number; materialsSynced?: number };
+    file: File
+  ) => Promise<{ ok: boolean; error?: string; added?: number; updated?: number; materialsSynced?: number }>;
   onEditMaterial?: (material: RawMaterial) => void;
   onSyncMasterDescToBom?: (code: string) => void;
 }
@@ -414,6 +414,10 @@ export const BillOfMaterialPanel: React.FC<BillOfMaterialPanelProps> = ({
     setImportMismatchWarning(null);
 
     try {
+      if (file.size > 10 * 1024 * 1024) {
+        setImportFeedback({ kind: 'error', text: 'BOM workbooks must be 10 MB or smaller.' });
+        return;
+      }
       const buffer = await file.arrayBuffer();
       const wb = XLSX.read(buffer, { type: 'array' });
       const firstSheet = wb.Sheets[wb.SheetNames[0]];
@@ -485,13 +489,13 @@ export const BillOfMaterialPanel: React.FC<BillOfMaterialPanelProps> = ({
         setImportMismatchWarning(mismatchCheck);
       }
 
-      const res = onBulkImportBom(parsedRows, file.name);
+      const res = await onBulkImportBom(parsedRows, file);
       if (!res.ok) {
         setImportFeedback({ kind: 'error', text: res.error || 'Failed to import BOM Excel.' });
       } else {
         setImportFeedback({
           kind: 'success',
-          text: `Imported ${parsedRows.length} BOM row(s) (${res.added || 0} added, ${res.updated || 0} updated${
+          text: `Archived workbook and imported ${parsedRows.length} BOM row(s) (${res.added || 0} added, ${res.updated || 0} updated${
             res.materialsSynced ? `, ${res.materialsSynced} material(s) synced to Materials List` : ''
           }).`,
         });
