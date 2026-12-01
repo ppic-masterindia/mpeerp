@@ -1,3 +1,4 @@
+import supabase from './src/supabase.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -426,6 +427,23 @@ async function start() {
   } catch (error) {
     if (error.code !== 'ENOENT') throw error;
   }
+  app.get('/api/test-supabase', requireUser, requireAdmin, async (_req, res, next) => {
+    if (!supabase) {
+      return res.status(503).json({ error: 'Supabase is not configured on this server.' });
+    }
+
+    try {
+      const { error } = await supabase
+        .from('test_connection')
+        .select('*')
+        .limit(1);
+
+      if (error) return next(error);
+      res.json({ success: true });
+    } catch (error) {
+      next(error);
+    }
+  });
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`ERP server listening on http://localhost:${PORT}`);
   });
