@@ -1,3 +1,4 @@
+import supabase from './src/supabase.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -426,6 +427,17 @@ async function start() {
   } catch (error) {
     if (error.code !== 'ENOENT') throw error;
   }
+  app.get('/api/test-supabase', async (req, res) => {
+  try {
+    const { data, error } = await supabase
+      .from('test_connection')
+      .select('*');
+
+    res.json({ success: true, data, error });
+  } catch (err) {
+    res.json({ success: false, error: err.message });
+  }
+});
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`ERP server listening on http://localhost:${PORT}`);
   });
