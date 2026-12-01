@@ -8,7 +8,8 @@ interface FirstAdminSetupProps {
     name: string,
     username: string,
     password: string,
-    initialState: PersistedStoreState
+    initialState: PersistedStoreState,
+    setupToken?: string
   ) => Promise<void>;
 }
 
@@ -17,6 +18,7 @@ export const FirstAdminSetup: React.FC<FirstAdminSetupProps> = ({ initialState, 
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [confirmation, setConfirmation] = useState('');
+  const [setupToken, setSetupToken] = useState('');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
 
@@ -37,7 +39,7 @@ export const FirstAdminSetup: React.FC<FirstAdminSetupProps> = ({ initialState, 
     }
     setSaving(true);
     try {
-      await onSetup(name.trim(), username.trim().toLowerCase(), password, initialState);
+      await onSetup(name.trim(), username.trim().toLowerCase(), password, initialState, setupToken);
     } catch (setupError) {
       setError(setupError instanceof Error ? setupError.message : 'Unable to create the admin account.');
     } finally {
@@ -55,7 +57,7 @@ export const FirstAdminSetup: React.FC<FirstAdminSetupProps> = ({ initialState, 
           <p className="text-[11px] font-semibold text-red-700 uppercase tracking-wider">Mpee Kitchenette ERP</p>
           <h1 className="mt-1 text-xl font-semibold text-slate-900">Create the first administrator</h1>
           <p className="mt-2 text-sm text-slate-600">
-            Complete this one-time step on the ERP host computer at localhost:3000. It removes the built-in demo logins and moves current ERP records to the shared server.
+            Complete this one-time step to secure the ERP. When setting up a hosted deployment, enter the initial administrator setup token configured on the server.
           </p>
         </div>
         {error && (
@@ -79,6 +81,10 @@ export const FirstAdminSetup: React.FC<FirstAdminSetupProps> = ({ initialState, 
         <label className="block text-xs font-medium text-slate-700">
           Confirm password
           <input required minLength={12} type="password" value={confirmation} onChange={(event) => setConfirmation(event.target.value)} className="mt-1 w-full px-3 py-2 text-sm border border-slate-300 rounded-md" autoComplete="new-password" />
+        </label>
+        <label className="block text-xs font-medium text-slate-700">
+          Hosted setup token (leave blank for local setup)
+          <input type="password" value={setupToken} onChange={(event) => setSetupToken(event.target.value)} className="mt-1 w-full px-3 py-2 text-sm border border-slate-300 rounded-md" autoComplete="off" />
         </label>
         <button disabled={saving} className="w-full py-2.5 text-sm font-semibold text-white bg-red-700 hover:bg-red-800 disabled:opacity-60 rounded-md">
           {saving ? 'Creating admin…' : 'Create Admin & Secure ERP'}

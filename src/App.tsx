@@ -563,12 +563,14 @@ export default function App() {
     name: string,
     username: string,
     password: string,
-    initialState: PersistedStoreState
+    initialState: PersistedStoreState,
+    setupToken?: string
   ) => {
     const session = await setupServerAdmin(
       { name, username },
       password,
-      { ...initialState, users: [], activeRole: null, activeUserId: null }
+      { ...initialState, users: [], activeRole: null, activeUserId: null },
+      setupToken
     );
     try {
       await clearLocalLoginDataAsync();

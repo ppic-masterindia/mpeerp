@@ -59,11 +59,13 @@ export function loginToServer(username: string, password: string): Promise<Authe
 export function setupServerAdmin(
   user: Pick<UserAccount, 'username' | 'name'>,
   password: string,
-  initialState: PersistedStoreState
+  initialState: PersistedStoreState,
+  setupToken?: string
 ): Promise<AuthenticatedServerState> {
   return request<AuthenticatedServerState>('/api/setup', {
     method: 'POST',
     body: JSON.stringify({ user, password, initialState }),
+    headers: setupToken ? { 'X-Initial-Admin-Token': setupToken } : undefined,
   }).then((result) => {
     currentRevision = result.revision;
     return result;
